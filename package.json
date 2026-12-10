@@ -1,0 +1,35 @@
+{
+  "name": "autessa-deploy-action",
+  "version": "0.1.1",
+  "private": true,
+  "description": "GitHub Action: runs the Autessa CDK to preview and deploy a project to one or many tenants, with a diff on every pull request.",
+  "license": "Apache-2.0",
+  "author": "Autessa, Inc.",
+  "type": "module",
+  "main": "dist/index.js",
+  "scripts": {
+    "build": "ncc build src/index.ts -o dist --minify && node scripts/licenses.mjs",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "check": "npm run typecheck && npm test && npm run build",
+    "vendor": "node scripts/vendor-autessa.mjs"
+  },
+  "dependencies": {
+    "@actions/core": "^3.0.1",
+    "@actions/github": "^9.1.1",
+    "@autessa/cdk": "^0.1.0",
+    "@autessa/core": "^0.1.0"
+  },
+  "overrides": {
+    "esbuild": "^0.28.1"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@vercel/ncc": "^0.45.0",
+    "typescript": "~5.9.3",
+    "vitest": "^4.1.12"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}

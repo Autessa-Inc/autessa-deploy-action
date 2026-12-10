@@ -1,0 +1,94 @@
+name: Autessa Deploy
+description: Runs the Autessa CDK to preview and deploy a project to one or many tenants, with a diff comment on every pull request.
+author: Autessa, Inc.
+branding:
+  icon: upload-cloud
+  color: blue
+
+inputs:
+  command:
+    description: "diff (preview only) or deploy."
+    required: false
+    default: diff
+  stages:
+    description: "Comma-separated stages from autessa.stages.yaml, run in order (for example dev,prod)."
+    required: false
+    default: ""
+  fanout:
+    description: "Comma-separated fanout groups from autessa.stages.yaml. Each runs against every tenant in the group."
+    required: false
+    default: ""
+  deploy-key:
+    description: "A deploy key used for any stage whose deployKeyEnv variable is not set. Per-stage keys can instead be passed as env variables named in autessa.stages.yaml."
+    required: false
+    default: ""
+  build-tool:
+    description: "auto (default), node, maven or gradle. auto uses the Autessa CDK for Node when the folder has autessa.config.* or autessa.yaml, else the Autessa Maven plugin for pom.xml, else the Autessa Gradle plugin for build.gradle(.kts). Java projects need Java and the plugin set up in the build (see README)."
+    required: false
+    default: "auto"
+  working-directory:
+    description: "The project folder (where autessa.config.ts or autessa.yaml lives)."
+    required: false
+    default: "."
+  prune:
+    description: "deploy: also delete resources removed from the project."
+    required: false
+    default: "false"
+  allow-widen:
+    description: "command deploy: apply even when a change gives someone more access. Without it, a deploy that widens access stops after the preview and fails the step."
+    required: false
+    default: "false"
+  allow-purchase:
+    description: "command deploy: apply even when a change costs money (today only buying a phone number, marked WILL PURCHASE). Without it, such a deploy stops after the preview and fails the step. The stage must also set allowPhonePurchase: true in autessa.stages.yaml."
+    required: false
+    default: "false"
+  adopt:
+    description: "command deploy: take over resources already in the tenant under the project's names (marked ADOPT); the project's version replaces them. Without it, such a deploy stops after the preview and fails the step."
+    required: false
+    default: "false"
+  allow-destructive:
+    description: "command deploy: delete the columns the project dropped, with their data (marked DELETES DATA). Without it, such a deploy stops after the preview and fails the step."
+    required: false
+    default: "false"
+  fail-on-widen:
+    description: "command diff: fail when any change would give someone more access."
+    required: false
+    default: "false"
+  skip-build:
+    description: "Do not run npm run build in app folders (use what is already built)."
+    required: false
+    default: "false"
+  comment-on-pr:
+    description: "Post (or update) a comment with the diff on pull requests."
+    required: false
+    default: "true"
+  github-token:
+    description: "Token used to comment on the pull request."
+    required: false
+    default: ${{ github.token }}
+  base-url:
+    description: "Autessa API base URL. Defaults to https://api.autessa.com."
+    required: false
+    default: ""
+
+outputs:
+  summary:
+    description: "The markdown summary (also written to the job summary)."
+  changes:
+    description: "JSON: one entry per tenant with its summary, changes and deployment."
+  widens:
+    description: "true when any change widens access."
+  purchases:
+    description: "true when any change costs money (WILL PURCHASE)."
+  deployment-ids:
+    description: "JSON array of deployment ids (deploy only)."
+  passed:
+    description: "true when every step succeeded."
+  reason:
+    description: "Why the step ended: ok, error, usage, widens_access, purchase_not_allowed, adopt_not_allowed, destructive_not_allowed or checks_failed."
+  exit-code:
+    description: "The exit code for reason, the same as the Autessa CLIs: 0 ok, 1 error, 2 usage, 3 widens access, 4 costs money, 5 takes over a resource, 6 deletes data, 7 offline checks failed."
+
+runs:
+  using: node24
+  main: dist/index.js

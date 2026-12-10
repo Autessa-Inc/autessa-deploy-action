@@ -1,0 +1,80 @@
+# Copy to .github/workflows/autessa-deploy.yml
+# Pull requests get a diff comment; merges to main deploy dev, then prod.
+#
+# Keys (a company admin creates them in Autessa under Settings -> Deploy keys):
+#   Repository secrets AUTESSA_PREVIEW_KEY_DEV / _PROD: "Preview changes" only.
+#   Environment secrets AUTESSA_DEPLOY_KEY_DEV (environment "dev") and AUTESSA_DEPLOY_KEY_PROD
+#   (environment "production"): "Preview changes" and "Deploy".
+# Why split: pull request jobs run branch code, so they only get keys that can look, not change.
+# Environment secrets reach only jobs that name the environment, and those run only on pushes to main.
+# concurrency makes a second merge wait for the first deploy to a stage instead of racing it.
+name: Autessa deploy
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+
+jobs:
+  # Pull requests: preview only, with "Preview changes" keys (repository secrets).
+  preview:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    concurrency:
+      group: autessa-preview-${{ github.ref }}
+      cancel-in-progress: true
+    env:
+      AUTESSA_DEPLOY_KEY_DEV: ${{ secrets.AUTESSA_PREVIEW_KEY_DEV }}
+      AUTESSA_DEPLOY_KEY_PROD: ${{ secrets.AUTESSA_PREVIEW_KEY_PROD }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with: { node-version: 24 }
+      - run: npm ci   # only needed for autessa.config.ts projects
+      - uses: Autessa-Inc/autessa-deploy-action@v0
+        with:
+          command: diff
+          stages: dev,prod
+
+  # Merges to main: deploy each stage with its "Deploy" key, kept in a GitHub environment.
+  deploy-dev:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    environment: dev
+    concurrency:
+      group: autessa-deploy-dev
+      cancel-in-progress: false
+    env:
+      AUTESSA_DEPLOY_KEY_DEV: ${{ secrets.AUTESSA_DEPLOY_KEY_DEV }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with: { node-version: 24 }
+      - run: npm ci
+      - uses: Autessa-Inc/autessa-deploy-action@v0
+        with:
+          command: deploy
+          stages: dev
+
+  deploy-prod:
+    needs: deploy-dev
+    runs-on: ubuntu-latest
+    environment: production
+    concurrency:
+      group: autessa-deploy-prod
+      cancel-in-progress: false
+    env:
+      AUTESSA_DEPLOY_KEY_PROD: ${{ secrets.AUTESSA_DEPLOY_KEY_PROD }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with: { node-version: 24 }
+      - run: npm ci
+      - uses: Autessa-Inc/autessa-deploy-action@v0
+        with:
+          command: deploy
+          stages: prod
