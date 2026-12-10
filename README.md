@@ -2,7 +2,7 @@
 
 A GitHub Action that runs the Autessa CDK. Every pull request gets a comment showing what would change in each tenant, with any change that gives someone more access marked **WIDENS ACCESS**. Merges deploy to your stages in order.
 
-> Private preview. Not yet released.
+> Early release (0.x). Use @v0 to get fixes within 0.x, or pin a release such as @v0.1.1.
 
 **Docs:** https://docs.autessa.com | **Get an API key:** https://builder.autessa.com/get-api-key | See your credits and limits in [Usage & limits](https://builder.autessa.com/company/usage).
 
