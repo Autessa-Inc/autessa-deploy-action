@@ -8,22 +8,6 @@ A GitHub Action that runs the Autessa CDK. Every pull request gets a comment sho
 
 It runs the same engine as `npx autessa-cdk diff` and `npx autessa-cdk deploy` from [`@autessa/cdk`](https://github.com/Autessa-Inc/autessa-js/tree/main/packages/cdk), so the output matches what you see locally.
 
-## Use it today
-
-This repo is private, so `uses: Autessa-Inc/autessa-deploy-action@v0` won't resolve from your repository yet. Until release, check the action out with a token that can read this repo, then run that copy. Add a repository secret `AUTESSA_ACTION_READ_TOKEN`, and swap each `uses: Autessa-Inc/autessa-deploy-action@v0` line in the workflows below for these two steps, keeping its `with:` block on the second step:
-
-```yaml
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          repository: Autessa-Inc/autessa-deploy-action
-          ref: main
-          token: ${{ secrets.AUTESSA_ACTION_READ_TOKEN }}
-          path: .autessa-action
-      - uses: ./.autessa-action
-```
-
-Keep your own `actions/checkout` step first. After release, the `uses: Autessa-Inc/autessa-deploy-action@v0` line works as written.
-
 ## Quickstart
 
 **1. Create two kinds of deploy keys per tenant.** A company admin creates them in Autessa under Settings → Deploy keys:
