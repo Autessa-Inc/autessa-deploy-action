@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { renderDiffMarkdown, resolveTargets, type EngineOptions, type TargetDeploy, type TargetPreview } from '@autessa/cdk';
+import { renderDiffMarkdown, resolveTargets, type EngineOptions, type PublishOptions, type PublishResponse, type TargetDeploy, type TargetPreview } from '@autessa/cdk';
 import { detectBuildTool, jvmCommand, parseJvmOutput } from '../src/buildTool';
-import { MARKER, run, upsertComment, type Deps, type PullRequestComments } from '../src/main';
+import { listingVersion, MARKER, run, upsertComment, type Deps, type PullRequestComments } from '../src/main';
 
-type Calls = { diff: EngineOptions[]; deploy: EngineOptions[] };
+type Calls = { diff: EngineOptions[]; deploy: EngineOptions[]; publish: PublishOptions[] };
 
 function target(label: string, widens = 0, purchases = 0): TargetPreview {
   return {
@@ -22,15 +22,16 @@ function target(label: string, widens = 0, purchases = 0): TargetPreview {
 
 function fakes(
   inputs: Record<string, string>,
-  opts: { widens?: number; status?: string; throws?: Error; refuseWiden?: boolean; refusePurchase?: boolean; refuseAdopt?: boolean; refuseDestructive?: boolean; github?: PullRequestComments; files?: string[]; env?: Record<string, string>; exec?: (cmd: string, args: string[], env: Record<string, string | undefined>) => { code: number; output: string } } = {},
+  opts: { action?: 'deploy' | 'publish'; published?: PublishResponse; widens?: number; status?: string; throws?: Error; refuseWiden?: boolean; refusePurchase?: boolean; refuseAdopt?: boolean; refuseDestructive?: boolean; github?: PullRequestComments; files?: string[]; env?: Record<string, string>; exec?: (cmd: string, args: string[], env: Record<string, string | undefined>) => { code: number; output: string } } = {},
 ) {
   const execCalls: Array<{ command: string; args: string[]; env: Record<string, string | undefined> }> = [];
-  const calls: Calls = { diff: [], deploy: [] };
+  const calls: Calls = { diff: [], deploy: [], publish: [] };
   const outputs: Record<string, string> = {};
   const secrets: string[] = [];
   const failed: string[] = [];
   const summaries: string[] = [];
   const deps: Deps = {
+    ...(opts.action ? { action: opts.action } : {}),
     input: (n) => inputs[n] ?? '',
     env: { AUTESSA_DEPLOY_KEY_PROD: 'dk_prod_secret', OTHER: 'x', ...(opts.env ?? {}) },
     github: opts.github,
@@ -72,6 +73,11 @@ function fakes(
           throw Object.assign(new Error('Not deployed: deletes data.'), { code: 'destructive_not_allowed', previews: [target(o.stage ?? '?', 0)] });
         }
         return [{ ...target(o.stage ?? '?', opts.widens ?? 0, opts.refusePurchase ? 1 : 0), deployment: { deploymentId: `dep_${o.stage}`, status: (opts.status ?? 'SUCCEEDED') as 'SUCCEEDED' } } as TargetDeploy];
+      },
+      async publish(o) {
+        calls.publish.push(o);
+        if (opts.throws) throw opts.throws;
+        return { target: target(o.stage ?? '?').target, result: opts.published ?? { templateId: 'tpl1', slug: 'support-desk', version: o.version ?? '1.0.0', created: true, reviewStatus: 'DRAFT', deploymentId: 'dep_9' } };
       },
     },
     log: {
@@ -255,6 +261,63 @@ describe('deploy action', () => {
     const gh: PullRequestComments = { issueNumber: 1, list: async () => { throw new Error('Resource not accessible by integration'); }, create: async () => {}, update: async () => {} };
     const f = fakes({ stages: 'dev' }, { github: gh });
     expect((await run(f.deps)).ok).toBe(true);
+  });
+});
+
+describe('publish to the Marketplace', () => {
+  it('publishes one stage with the version, changelog and release, and writes the listing outputs', async () => {
+    const f = fakes({ stage: 'prod', 'listing-version': '1.2.0', changelog: 'New tools', release: 'review', 'review-notes': 'Hi' }, { action: 'publish', github: fakeGithub().gh });
+    const r = await run(f.deps);
+    expect(r.ok).toBe(true);
+    expect(f.calls.publish).toHaveLength(1);
+    expect(f.calls.publish[0]).toMatchObject({ stage: 'prod', version: '1.2.0', changelog: 'New tools', release: 'review', notes: 'Hi' });
+    expect(f.calls.deploy).toHaveLength(0);
+    expect(f.outputs).toMatchObject({ 'listing-id': 'tpl1', 'listing-version': '1.2.0', 'listing-created': 'true', 'review-status': 'DRAFT', passed: 'true', 'exit-code': '0' });
+    expect(f.summaries[0]).toContain('`support-desk` was created with version **1.2.0**');
+  });
+
+  it('does not touch the pull request comment and builds nothing, whatever the build tool', async () => {
+    const gh = fakeGithub();
+    const f = fakes({ stage: 'prod' }, { action: 'publish', github: gh.gh, files: ['./pom.xml'] });
+    expect((await run(f.deps)).ok).toBe(true);
+    expect(gh.created).toHaveLength(0);
+    expect(f.execCalls).toHaveLength(0);
+    expect(f.calls.publish[0]!.release).toBe('draft');
+  });
+
+  it('is its own action: the deploy action refuses command publish and says where it lives', async () => {
+    const f = fakes({ command: 'publish', stages: 'prod' });
+    expect(await run(f.deps)).toMatchObject({ reason: 'usage', exitCode: 2 });
+    expect(f.failed[0]).toContain('Autessa-Inc/autessa-deploy-action/publish');
+    expect(f.calls.publish).toHaveLength(0);
+  });
+
+  it('takes the version from a release tag', () => {
+    const none = (): string => '';
+    expect(listingVersion(none, { GITHUB_REF_TYPE: 'tag', GITHUB_REF_NAME: 'v2.3.4' })).toBe('2.3.4');
+    expect(listingVersion(none, { GITHUB_REF_TYPE: 'tag', GITHUB_REF_NAME: 'release-7' })).toBeUndefined();
+    expect(listingVersion(none, { GITHUB_REF_TYPE: 'branch', GITHUB_REF_NAME: 'v2.3.4' })).toBeUndefined();
+    expect(listingVersion((n) => (n === 'listing-version' ? '9.9.9' : ''), { GITHUB_REF_TYPE: 'tag', GITHUB_REF_NAME: 'v2.3.4' })).toBe('9.9.9');
+  });
+
+  it('a version already published is reported, not failed', async () => {
+    const f = fakes({ stage: 'prod', 'listing-version': '1.0.0' }, { action: 'publish', published: { slug: 'support-desk', version: '1.0.0', unchanged: true, warnings: ['The listing already has version 1.0.0; nothing was published.'] } });
+    expect((await run(f.deps)).ok).toBe(true);
+    expect(f.summaries[0]).toContain('already has version **1.0.0**; nothing was published');
+  });
+
+  it('needs exactly one stage and a known release; server refusals fail the step', async () => {
+    const bad: Array<Record<string, string>> = [{ stage: 'dev,prod' }, { fanout: 'customers' }, { stages: 'prod' }, { stage: 'prod', release: 'public' }];
+    for (const inputs of bad) {
+      const f = fakes(inputs, { action: 'publish' });
+      const r = await run(f.deps);
+      expect(r.reason).toBe('usage');
+      expect(f.calls.publish).toHaveLength(0);
+    }
+    const f = fakes({ stage: 'prod' }, { action: 'publish', throws: Object.assign(new Error('Template slug already exists'), { status: 400 }) });
+    const r = await run(f.deps);
+    expect(r.ok).toBe(false);
+    expect(f.failed[0]).toContain('Template slug already exists');
   });
 });
 

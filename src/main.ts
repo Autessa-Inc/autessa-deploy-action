@@ -1,7 +1,10 @@
-import { EXIT, type EngineOptions, type StagesFile, type Target, type TargetDeploy, type TargetPreview } from '@autessa/cdk';
+import { EXIT, type EngineOptions, type ListingRelease, type PublishOptions, type PublishResponse, type StagesFile, type Target, type TargetDeploy, type TargetPreview } from '@autessa/cdk';
 import { detectBuildTool, jvmCommand, parseJvmOutput, type Exec, type ToolFiles } from './buildTool';
 
 export const MARKER = '<!-- autessa-deploy-action -->';
+
+/** How a workflow names the Marketplace publish action, which lives in this repository's publish/ folder. */
+export const PUBLISH_ACTION = 'Autessa-Inc/autessa-deploy-action/publish';
 
 export interface Inputs {
   (name: string): string;
@@ -15,10 +18,13 @@ export interface PullRequestComments {
 }
 
 export interface Deps {
+  /** Which action is running: this repository's root action (diff and deploy, the default) or publish/ (Marketplace). */
+  action?: 'deploy' | 'publish';
   input: Inputs;
   sdk: {
     diff(opts: EngineOptions): Promise<TargetPreview[]>;
     deploy(opts: EngineOptions): Promise<TargetDeploy[]>;
+    publish(opts: PublishOptions): Promise<{ target: Target; result: PublishResponse }>;
     renderDiffMarkdown(label: string, tenant: string, preview: TargetPreview['preview']): string;
     loadStages(projectDir: string): StagesFile;
     resolveTargets(stages: StagesFile, sel: { stage?: string; fanout?: string }): Target[];
@@ -95,14 +101,21 @@ function deployKeyEnvNames(deps: Deps, projectDir: string): string[] {
 /** Runs the action. Never throws: failures are reported through `log.setFailed`. */
 export async function run(deps: Deps): Promise<RunResult> {
   const { input, log } = deps;
+  const publishing = deps.action === 'publish';
   const command = (input('command') || 'diff').trim().toLowerCase();
   const result: RunResult = { ok: false, reason: 'error', exitCode: EXIT.ERROR, markdown: '', widens: 0, purchases: 0, deploymentIds: [] };
   try {
-    if (command !== 'diff' && command !== 'deploy') {
+    if (!publishing && command === 'publish') {
+      throw new UsageError(`Publishing to the Marketplace is its own action: use ${PUBLISH_ACTION} with "stage". This action takes command "diff" or "deploy".`);
+    }
+    if (!publishing && command !== 'diff' && command !== 'deploy') {
       throw new UsageError(`command must be "diff" or "deploy" (got "${command}").`);
     }
-    const stages = list(input('stages'));
-    const fanouts = list(input('fanout'));
+    const stages = list(input(publishing ? 'stage' : 'stages'));
+    const fanouts = publishing ? [] : list(input('fanout'));
+    if (publishing && stages.length !== 1) {
+      throw new UsageError('Set "stage" to one stage (for example stage: prod): the stage whose last deploy becomes the listing version.');
+    }
     if (!stages.length && !fanouts.length) throw new UsageError('Set "stages" (for example "dev,prod") or "fanout".');
 
     const deployKey = input('deploy-key').trim();
@@ -123,6 +136,7 @@ export async function run(deps: Deps): Promise<RunResult> {
       log: (l) => log.info(l),
       ...(input('base-url') ? { baseUrl: input('base-url') } : {}),
     };
+    if (publishing) return await runPublish(deps, base, stages[0]!, result);
     let skipBuild = bool(input('skip-build'), false);
     const failOnWidens = bool(input('fail-on-widen'), false);
     const allowWiden = bool(input('allow-widen'), false);
@@ -224,9 +238,60 @@ export async function run(deps: Deps): Promise<RunResult> {
     const msg = `${err.message}${err.report ? `\n${err.report}` : ''}${err.hint ? `\nHint: ${err.hint}` : ''}${err.requestId ? `\nRequest id: ${err.requestId}` : ''}`;
     finish(log, result, err.code === 'checks_failed' ? 'checks_failed' : e instanceof UsageError ? 'usage' : 'error');
     log.setFailed(msg);
-    result.markdown = `${MARKER}\n## Autessa deploy\n\n**Failed:** ${msg}\n`;
+    result.markdown = `${MARKER}\n## ${publishing ? 'Autessa Marketplace' : 'Autessa deploy'}\n\n**Failed:** ${msg}\n`;
     return result;
   }
+}
+
+const RELEASES: readonly ListingRelease[] = ['draft', 'company', 'review'];
+
+/** The listing version: the listing-version input, else the tag a release workflow runs on (v1.2.0 or 1.2.0). */
+export function listingVersion(input: Inputs, env: Record<string, string | undefined>): string | undefined {
+  const given = input('listing-version').trim();
+  if (given) return given;
+  if (env['GITHUB_REF_TYPE'] !== 'tag') return undefined;
+  return /^v?(\d+\.\d+\.\d+)$/.exec(env['GITHUB_REF_NAME'] ?? '')?.[1];
+}
+
+/**
+ * The publish action (publish/action.yml): what one stage has deployed becomes a version of the company's Marketplace
+ * listing (autessa.listing.yaml), created the first time. Builds nothing, so it is the same for every build tool. The
+ * stage's deploy key needs the MARKETPLACE_PUBLISH scope.
+ */
+async function runPublish(deps: Deps, base: EngineOptions, stage: string, result: RunResult): Promise<RunResult> {
+  const { input, log } = deps;
+  const release = (input('release') || 'draft').trim().toLowerCase() as ListingRelease;
+  if (!RELEASES.includes(release)) throw new UsageError(`release must be draft, company or review (got "${release}").`);
+  const version = listingVersion(input, deps.env);
+  const changelog = input('changelog').trim();
+  const notes = input('review-notes').trim();
+  const { target, result: r } = await deps.sdk.publish({
+    ...base,
+    stage,
+    release,
+    ...(version ? { version } : {}),
+    ...(changelog ? { changelog } : {}),
+    ...(notes ? { notes } : {}),
+  });
+  const what = r.unchanged
+    ? `already has version **${r.version}**; nothing was published`
+    : `${r.created ? 'was created with' : 'has a new'} version **${r.version}**${r.reviewStatus ? ` (${r.reviewStatus})` : ''}`;
+  const lines = [`Listing \`${r.slug}\` ${what}, from stage ${target.label}${r.deploymentId ? ` (deployment \`${r.deploymentId}\`)` : ''}.`];
+  for (const w of r.warnings ?? []) {
+    lines.push(`- ${w}`);
+    log.warning(w);
+  }
+  result.markdown = `${MARKER}\n## Autessa Marketplace\n\n${lines.join('\n')}\n`;
+  log.info(lines[0]!);
+  log.setOutput('summary', result.markdown);
+  log.setOutput('listing-id', r.templateId ?? '');
+  log.setOutput('listing-version', r.version ?? '');
+  log.setOutput('listing-created', String(!!r.created));
+  log.setOutput('review-status', r.reviewStatus ?? '');
+  await log.summary(result.markdown);
+  result.ok = true;
+  finish(log, result, 'ok');
+  return result;
 }
 
 /** Sets passed, reason and exit-code on the result and the step outputs. */

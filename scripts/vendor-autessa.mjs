@@ -1,9 +1,11 @@
-// Local pack step, used until the @autessa packages are on npm.
+// Optional local pack step: builds @autessa packages from an autessa-js checkout and pins them for this repo.
 //
-// package.json declares real version ranges (for example "@autessa/core": "^0.1.0"), so a packed or
-// published copy of this package resolves anywhere. This script builds and packs those packages from a
-// sibling autessa-js checkout into vendor/, then points package-lock.json at the tarballs. `npm ci` and
-// `npm install` then install from vendor/ without touching the ranges in package.json.
+// package-lock.json pins the @autessa packages to their published versions on npm, except those listed in
+// PACKAGES below, which are packed from a sibling autessa-js checkout into vendor/ and pinned there.
+// @autessa/cdk is listed because the Marketplace publish step needs publish(), which is not in @autessa/cdk
+// 0.1.0 on npm. Once a release with it is published, `npm install @autessa/cdk@<version>`, delete vendor/ and
+// empty PACKAGES. Add a package to PACKAGES to try other unreleased autessa-js changes. `npm ci` and
+// `npm install` install from vendor/ without touching the ranges in package.json.
 //
 //   npm run vendor                      # uses ../autessa-js
 //   npm run vendor -- <path-to-autessa-js>
@@ -15,7 +17,7 @@ import { fileURLToPath } from 'node:url';
 
 // --- per repository -------------------------------------------------------------------------------
 /** autessa-js package folder -> npm name. */
-const PACKAGES = { core: '@autessa/core', agents: '@autessa/agents', cdk: '@autessa/cdk' };
+const PACKAGES = { cdk: '@autessa/cdk' };
 /** package.json files (relative to the repo root) that depend on them. */
 const MANIFESTS = ['package.json'];
 // ---------------------------------------------------------------------------------------------------

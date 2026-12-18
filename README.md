@@ -9,7 +9,7 @@ The official GitHub Action for the Autessa CDK (Cloud Development Kit), which ma
 - [Quickstart](#quickstart): keys, the workflow, the first pull request
 - [What the action does](#what-the-action-does): each event at a glance
 - [How Autessa works](#how-autessa-works): companies, tenants and the three kinds of key
-- [The deploy action in depth](#the-deploy-action-in-depth): previews, deploys, many tenants, the comment, Java projects, keys
+- [The deploy action in depth](#the-deploy-action-in-depth): previews, deploys, publishing to the Marketplace, many tenants, the comment, Java projects, keys
 - [The Autessa CDK in depth](#the-autessa-cdk-in-depth): the resources it manages, stages, markers, local tests
 - [Inputs](#inputs), [Outputs](#outputs) and [Exit codes](#exit-codes)
 - [Troubleshooting](#troubleshooting)
@@ -299,6 +299,89 @@ Each part below follows the same order: what it is, what you build with it, how 
           allow-purchase: true      # the stage must also set allowPhonePurchase: true
       - run: echo "Deployed ${{ steps.deploy.outputs.deployment-ids }}"
 ```
+
+### Publishing to the Marketplace (a separate action)
+
+Deploying keeps a project private to your own tenants, and nothing in the deploy action reaches the Marketplace.
+Publishing is a second action in this repository, `Autessa-Inc/autessa-deploy-action/publish`, with its own inputs and
+its own key scope. Skip this section if you only deploy.
+
+It turns what one stage has deployed into a version of your company's Marketplace listing. The listing is created the
+first time and gets a new version after that, so a listing is always exactly what a stage runs. It builds nothing, so it
+works the same for Node, Maven and Gradle projects.
+
+Describe the listing in `autessa.listing.yaml`, beside `autessa.stages.yaml`:
+
+```yaml
+# autessa.listing.yaml
+slug: support-desk            # the listing; created on the first publish
+name: Support desk
+description: Answers order questions from your FAQ.
+longDescription: |
+  Longer text shown on the listing page.
+tags: [support, faq]
+thumbnail: https://example.com/cover.png      # an https URL, or a key from `autessa marketplace upload-listing-image`
+screenshots: [https://example.com/one.png]
+audience: PUBLIC              # PUBLIC (default), ORGANIZATION or PARTNER_CLIENTS
+```
+
+Then publish after the deploy, for example when a release tag is pushed:
+
+```yaml
+on:
+  push:
+    tags: ['v*.*.*']
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment: production
+    env:
+      AUTESSA_DEPLOY_KEY_PROD: ${{ secrets.AUTESSA_DEPLOY_KEY_PROD }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Autessa-Inc/autessa-deploy-action@v0
+        with: { command: deploy, stages: prod }
+      - uses: Autessa-Inc/autessa-deploy-action/publish@v0
+        with:
+          stage: prod
+          changelog: ${{ github.event.head_commit.message }}
+          release: review
+```
+
+- **Key.** The stage's deploy key needs the "Publish to Marketplace" scope. That scope opens nothing else, and no
+  other scope opens publishing, so a key made for deploys cannot publish; the deploy step still needs "Deploy". The key
+  acts as the company admin who made it.
+- **Version.** `listing-version`, else the tag the workflow runs on (`v1.2.0` or `1.2.0`), else `1.0.0` for a new
+  listing and the next patch after that. Publishing a version the listing already has changes nothing, so a re-run is
+  safe.
+- **Release.** `draft` (the default) keeps the version private to your company's listing editors, `company` shows the
+  listing to your company, and `review` submits it: organization listings go live at once, public ones after Autessa
+  approves them.
+- **What goes in.** The resources the stage's last deploy put there, exported as the web app exports them: never secret
+  values, and only what the key's admin can open. The stage's last deploy must have succeeded.
+- **The step.** It writes a job summary and leaves the pull-request comment alone.
+
+| Input | Default | What it does |
+|---|---|---|
+| `stage` | (required) | One stage from `autessa.stages.yaml`. What its last deploy put there becomes the listing version |
+| `deploy-key` | (empty) | A key for the stage when its `deployKeyEnv` variable is not set |
+| `working-directory` | `.` | The folder with `autessa.stages.yaml` and `autessa.listing.yaml` |
+| `listing-version` | (empty: the release tag, else 1.0.0 then the next patch) | The listing version, e.g. `1.2.0` |
+| `changelog` | (empty) | What changed in this version |
+| `release` | `draft` | `draft`, `company` or `review` |
+| `review-notes` | (empty) | With `release: review`: notes for the reviewers |
+| `base-url` | (empty: `https://api.autessa.com`) | Override the API base URL |
+
+| Output | What it holds |
+|---|---|
+| `summary` | The markdown report (also written to the job summary) |
+| `listing-id` | The listing's id |
+| `listing-version` | The version published (or already there) |
+| `listing-created` | `true` when this run created the listing |
+| `review-status` | The version's review status |
+| `passed`, `reason`, `exit-code` | As in the deploy action: `ok` (0), `error` (1) or `usage` (2) |
+
+Paid listings, deleting a listing and installing one are done in the Autessa web app.
 
 ### Safety refusals: WIDENS ACCESS, WILL PURCHASE, ADOPT, DELETES DATA
 
@@ -805,7 +888,7 @@ npm run check    # typecheck, tests, bundle to dist/
 
 `dist/` is committed, because Actions run it directly.
 
-`package.json` declares `@autessa/core` and `@autessa/cdk` as `^0.1.0` ranges (published on npm). `package-lock.json` pins them to the packed builds in `vendor/*.tgz`, so `npm ci` works offline and builds the same `dist/` every time. To test unreleased changes from a sibling `autessa-js` checkout, run the local pack step `npm run vendor` (or `npm run vendor -- <path-to-autessa-js>`): it builds and packs them into `vendor/` and re-pins the lockfile.
+`package.json` declares `@autessa/core` and `@autessa/cdk` as `^0.2.1` ranges. `package-lock.json` pins `@autessa/core` and `@autessa/agents` to their published versions on npm. `@autessa/cdk` is still pinned to a packed build in `vendor/autessa-cdk-0.1.0.tgz` (from autessa-js `main`), because the Marketplace publish step (`publish/`) needs `publish()`, which `@autessa/cdk` 0.1.0 on npm does not have yet. Once a `@autessa/cdk` release with `publish()` is on npm, run `npm install @autessa/cdk@<that version>`, delete `vendor/`, and rebuild. To build against other unreleased changes from a sibling `autessa-js` checkout, run the optional local pack step `npm run vendor` (or `npm run vendor -- <path-to-autessa-js>`): it builds and packs the packages listed in `scripts/vendor-autessa.mjs` into `vendor/` and re-pins the lockfile to those tarballs.
 
 ## Glossary
 
@@ -866,7 +949,7 @@ Every Autessa SDK and integration connects to the Autessa platform with an Autes
 | Python | `pip install autessa-cdk` | `autessa-cdk diff --stage dev`, then `autessa-cdk deploy --stage dev` |
 | TypeScript | `npm install @autessa/cdk` | `npx autessa-cdk diff --stage dev`, then `npx autessa-cdk deploy --stage dev` |
 | Java (Maven) | `com.autessa:autessa-cdk` and the plugin `com.autessa:autessa-cdk-maven-plugin` | `mvn autessa-cdk:diff -Dautessa.stage=dev`, then `mvn autessa-cdk:deploy -Dautessa.stage=dev` |
-| Java (Gradle) | `id("com.autessa.cdk") version "0.1.0"` and `com.autessa:autessa-cdk` | `gradle autessaDiff -Pautessa.stage=dev`, then `gradle autessaDeploy -Pautessa.stage=dev` |
+| Java (Gradle) | `id("com.autessa.cdk") version "0.2.1"` and `com.autessa:autessa-cdk` | `gradle autessaDiff -Pautessa.stage=dev`, then `gradle autessaDeploy -Pautessa.stage=dev` |
 
 Docs per language: [Python](https://github.com/Autessa-Inc/autessa-python/tree/main/packages/autessa-cdk), [TypeScript](https://github.com/Autessa-Inc/autessa-js/tree/main/packages/cdk), [Java](https://github.com/Autessa-Inc/autessa-java/tree/main/autessa-cdk). A complete project to start from: [autessa-cdk-sample](https://github.com/Autessa-Inc/autessa-cdk-sample). In CI: [autessa-deploy-action](https://github.com/Autessa-Inc/autessa-deploy-action) for TypeScript and Java projects; for Python, run `autessa-cdk diff --stage dev`, then `autessa-cdk deploy --stage dev --yes` in your workflow (`--yes` because CI has no terminal to confirm the deploy in).
 

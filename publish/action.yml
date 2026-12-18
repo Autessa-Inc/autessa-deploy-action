@@ -1,0 +1,61 @@
+name: Autessa Marketplace Publish
+description: Publishes what one stage has deployed as a version of your company's Autessa Marketplace listing. Separate from the deploy action, which previews and deploys a project to your own tenants.
+author: Autessa, Inc.
+branding:
+  icon: package
+  color: blue
+
+inputs:
+  stage:
+    description: "One stage from autessa.stages.yaml (for example prod). What its last deploy put there becomes a version of the listing in autessa.listing.yaml."
+    required: true
+  deploy-key:
+    description: "A deploy key with the \"Publish to Marketplace\" scope, used when the stage's deployKeyEnv variable is not set."
+    required: false
+    default: ""
+  working-directory:
+    description: "The project folder (where autessa.stages.yaml and autessa.listing.yaml live)."
+    required: false
+    default: "."
+  listing-version:
+    description: "The listing version, e.g. 1.2.0. Defaults to the tag the workflow runs on (v1.2.0 or 1.2.0), else 1.0.0 for a new listing and the next patch after that. Publishing a version the listing already has changes nothing."
+    required: false
+    default: ""
+  changelog:
+    description: "What changed in this version."
+    required: false
+    default: ""
+  release:
+    description: "draft (the default; private to your company's listing editors), company (shown to your company) or review (submitted for review; organization listings go live at once, public ones after Autessa approves them)."
+    required: false
+    default: "draft"
+  review-notes:
+    description: "With release review: notes for the reviewers."
+    required: false
+    default: ""
+  base-url:
+    description: "Autessa API base URL. Defaults to https://api.autessa.com."
+    required: false
+    default: ""
+
+outputs:
+  summary:
+    description: "The markdown summary (also written to the job summary)."
+  listing-id:
+    description: "The listing's id."
+  listing-version:
+    description: "The version published (or already there)."
+  listing-created:
+    description: "true when this run created the listing."
+  review-status:
+    description: "The version's review status (DRAFT, PENDING_REVIEW, APPROVED, ...)."
+  passed:
+    description: "true when the step succeeded."
+  reason:
+    description: "Why the step ended: ok, error or usage."
+  exit-code:
+    description: "The exit code for reason, the same as the Autessa CLIs: 0 ok, 1 error, 2 usage."
+
+runs:
+  using: node24
+  main: index.js

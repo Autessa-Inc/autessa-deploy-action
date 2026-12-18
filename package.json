@@ -1,6 +1,6 @@
 {
   "name": "autessa-deploy-action",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "private": true,
   "description": "GitHub Action: runs the Autessa CDK to preview and deploy a project to one or many tenants, with a diff on every pull request.",
   "license": "Apache-2.0",
@@ -17,8 +17,8 @@
   "dependencies": {
     "@actions/core": "^3.0.1",
     "@actions/github": "^9.1.1",
-    "@autessa/cdk": "^0.1.0",
-    "@autessa/core": "^0.1.0"
+    "@autessa/cdk": "^0.2.1",
+    "@autessa/core": "^0.2.1"
   },
   "overrides": {
     "esbuild": "^0.28.1"

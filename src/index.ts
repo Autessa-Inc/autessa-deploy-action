@@ -2,7 +2,7 @@ import * as core from '@actions/core';
 import * as github from '@actions/github';
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { deploy, diff, loadStages, renderDiffMarkdown, resolveTargets } from '@autessa/cdk';
+import { deploy, diff, loadStages, publish, renderDiffMarkdown, resolveTargets } from '@autessa/cdk';
 import type { Exec } from './buildTool';
 import { run, type PullRequestComments } from './main';
 
@@ -46,8 +46,10 @@ function prComments(token: string): PullRequestComments | undefined {
 const input = (name: string): string => core.getInput(name);
 
 const result = await run({
+  // publish/index.js sets this before it loads the bundle; the root action leaves it unset.
+  action: process.env['AUTESSA_ACTION'] === 'publish' ? 'publish' : 'deploy',
   input,
-  sdk: { diff, deploy, renderDiffMarkdown, loadStages, resolveTargets },
+  sdk: { diff, deploy, publish, renderDiffMarkdown, loadStages, resolveTargets },
   exec,
   files: { exists: (p) => existsSync(p) },
   platform: process.platform,
